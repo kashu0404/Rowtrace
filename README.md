@@ -1,8 +1,14 @@
 # Rowtrace
 
+[![Tests](https://github.com/kashu0404/Rowtrace/actions/workflows/tests.yml/badge.svg)](https://github.com/kashu0404/Rowtrace/actions/workflows/tests.yml)
+
 See how a table gets made. Rowtrace reads a folder of SQL files and draws each one as a flow chart: the tables it starts from, every filter, join and grouping, and what each step does to the rows. It also links the files together, so you can follow a table back to where its data starts.
 
 It runs on your computer, and your code stays there.
+
+![The steps that make the revenue table, with the number of rows after each one. The inner join is selected, and the panel beside it shows 792 rows in and 681 out.](docs/steps.png)
+
+Pick a step to see what it does to the rows and which line of SQL it comes from.
 
 ## Run it
 
@@ -41,6 +47,8 @@ It draws all 121 of the TPC-H and TPC-DS benchmark queries in full. That means t
 
 A file makes the table named in its `CREATE TABLE` or `INSERT INTO`, or else the table with the same name as the file. That's how Rowtrace links files. If two files could make the same table, it shows both names instead of guessing.
 
+![The region_report table traced back through the customers and revenue tables to three source tables.](docs/across-files.png)
+
 ## How it works
 
 | File | What it does |
@@ -65,4 +73,6 @@ npm install
 npm run dev
 ```
 
-Run `npm test` for its tests. When you're done, `npm run build` updates `web/dist`, the version that `app.py` serves.
+Run `npm test` for its tests. When you're done, `npm run build` updates `web/dist`, the version that `app.py` serves. Commit it with your change.
+
+GitHub runs all the tests and the benchmark on every push and pull request, and checks that `web/dist` matches the code. The steps are in `.github/workflows/tests.yml`.

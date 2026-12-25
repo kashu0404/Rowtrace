@@ -102,3 +102,4 @@ if __name__ == "__main__":
     for name, problems in failed.items():
         print(f"{name}: {'; '.join(problems)}")
     print(f"{len(queries) - len(failed)} of {len(queries)} queries drawn in full")
+    sys.exit(1 if failed else 0)
