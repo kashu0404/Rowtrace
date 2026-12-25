@@ -4,6 +4,7 @@ Usage: python app.py path/to/your/sql
 """
 
 import argparse
+import logging
 import os
 import threading
 import webbrowser
@@ -12,10 +13,10 @@ from pathlib import Path
 import uvicorn
 from fastapi import FastAPI, HTTPException
 from fastapi.staticfiles import StaticFiles
-from sqlglot.errors import SqlglotError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from graph import build_graph
+from lineage import SqlFile, build_trace, find_makers, pick_examples, read_file
 
 PAGE = Path(__file__).parent / "web" / "dist"  # the built React page
 SKIP = {"node_modules", "venv", "__pycache__"}  # hidden folders are skipped too
@@ -32,6 +33,18 @@ def find_sql_files(folder: Path) -> list[str]:
     return sorted(found)
 
 
+def read_folder(folder: Path) -> list[SqlFile]:
+    files = []
+    for path in find_sql_files(folder):
+        try:
+            sql = (folder / path).read_text(encoding="utf-8-sig", errors="replace")
+        except OSError:
+            files.append(SqlFile(path, "", Path(path).stem, problem="Rowtrace couldn't open this file."))
+        else:
+            files.append(read_file(path, sql))
+    return files
+
+
 def create_app(folder: Path) -> FastAPI:
     app = FastAPI(title="Rowtrace")
     # Only answer to this computer's own names, so other websites can't read your files through it.
@@ -39,32 +52,32 @@ def create_app(folder: Path) -> FastAPI:
 
     @app.get("/api/files")
     def files() -> dict:
-        return {"folder": folder.resolve().name, "files": find_sql_files(folder)}
+        found = read_folder(folder)
+        return {
+            "folder": folder.resolve().name,
+            "files": [file.path for file in found],
+            "examples": pick_examples(found),
+        }
 
     @app.get("/api/graph")
     def graph(file: str) -> dict:
         # Only open files from the list, so a path like ../../secrets can't be read.
         if file not in find_sql_files(folder):
             raise HTTPException(404, f"There's no {file} in this folder.")
-        sql = (folder / file).read_text(encoding="utf-8-sig", errors="replace")
-        try:
-            return build_graph(sql, Path(file).stem)
-        except SqlglotError as error:
-            raise HTTPException(400, describe(error))
-        except ValueError as error:
-            raise HTTPException(400, str(error))
+        files = read_folder(folder)
+        opened = next(f for f in files if f.path == file)
+        if opened.problem:
+            raise HTTPException(400, opened.problem)
+        result = build_graph(opened.sql, Path(file).stem)
+        for card, node in result["nodes"].items():
+            if node["type"] == "table":
+                table = opened.reads.get(card.removeprefix("table:"))
+                node["makers"] = [f.path for f in find_makers(table, opened, files)] if table else []
+        return {**result, "trace": build_trace(opened, files)}
 
     if PAGE.exists():
         app.mount("/", StaticFiles(directory=PAGE, html=True))
     return app
-
-
-def describe(error: SqlglotError) -> str:
-    """sqlglot's own messages are written for a terminal, so say it more simply."""
-    problems = getattr(error, "errors", None)
-    line = problems[0].get("line") if problems else None
-    where = f" near line {line}" if line else ""
-    return f"Rowtrace couldn't read this file{where}. It expects Postgres-style SQL."
 
 
 def main() -> None:
@@ -75,6 +88,7 @@ def main() -> None:
     if not options.folder.is_dir():
         parser.error(f"{options.folder} isn't a folder")
 
+    logging.getLogger("sqlglot").setLevel(logging.ERROR)  # the page says what it can't read
     address = f"http://127.0.0.1:{options.port}"
     print(f"Rowtrace is at {address}. Press Ctrl+C to stop it.")
     threading.Timer(1, webbrowser.open, [address]).start()  # give the server a second to start

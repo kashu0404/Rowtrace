@@ -1,7 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
-import type { View } from "./TablePage";
-import { LABELS, stepsByPart, type Change, type Graph, type GraphNode } from "./graph";
-import { layout } from "./layout";
+import { LABELS, stepsByPart, type Change, type Graph, type GraphNode, type View } from "./graph";
+import { layout, type Route } from "./layout";
 import { sketch } from "./sketch";
 
 interface Props {
@@ -13,10 +12,12 @@ interface Props {
 interface Box { x: number; y: number; h: number }
 interface Camera { x: number; y: number; zoom: number }
 
-const SIZES = { overview: { width: 230, gapX: 76 }, steps: { width: 170, gapX: 44 } };
+const SIZES = { overview: { width: 230, gapX: 76 }, steps: { width: 170, gapX: 44 }, files: { width: 230, gapX: 76 } };
 const GAP_Y = 76;
 const DOTS = 24; // space between the dots on the page
-const KINDS = { table: "Source table", part: "Made in this query", result: "Finished table", step: "" };
+const MOST_STEPS = 3; // how many steps a file's card lists
+const LANE = 24; // height of a lane that only has an arrow in it
+const KINDS = { table: "Source table", part: "Made in this query", file: "Made in another file", result: "Finished table", step: "" };
 
 export default function Chart({ graph, view, picked, onPick }: Props) {
   const { width, gapX } = SIZES[view];
@@ -24,15 +25,17 @@ export default function Chart({ graph, view, picked, onPick }: Props) {
   const cards = useRef<Record<string, HTMLButtonElement | null>>({});
   const drag = useRef<{ x: number; y: number; startX: number; startY: number } | null>(null);
   const [boxes, setBoxes] = useState<Record<string, Box> | null>(null);
+  const [middles, setMiddles] = useState<number[]>([]); // the middle of each lane
   const [camera, setCamera] = useState<Camera>({ x: 0, y: 0, zoom: 1 });
-  const places = useMemo(() => layout(graph), [graph]);
+  const { places, routes } = useMemo(() => layout(graph), [graph]);
 
   // Cards are as tall as their text, so measure them first, then line them up in lanes.
   useLayoutEffect(() => {
-    const heights: number[] = [];
+    const lanes = Math.max(...Object.values(places).map((p) => p.lane), ...routes.map((r) => r?.lane ?? 0)) + 1;
+    const heights = Array<number>(lanes).fill(LANE);
     for (const id in places) {
       const h = cards.current[id]!.offsetHeight;
-      heights[places[id].lane] = Math.max(heights[places[id].lane] ?? 0, h);
+      heights[places[id].lane] = Math.max(heights[places[id].lane], h);
     }
     const tops = heights.map((_, lane) => heights.slice(0, lane).reduce((sum, h) => sum + h + GAP_Y, 0));
     const next: Record<string, Box> = {};
@@ -42,10 +45,11 @@ export default function Chart({ graph, view, picked, onPick }: Props) {
       next[id] = { x: column * (width + gapX), y: tops[lane] + (heights[lane] - h) / 2, h };
     }
     setBoxes(next);
+    setMiddles(tops.map((top, lane) => top + heights[lane] / 2));
     const fitted = fit(next);
     // Too small to read: start at the left instead. "Fit" still shows everything.
     setCamera(fitted.zoom < 0.65 ? { x: 28, y: centre(next, 0.8), zoom: 0.8 } : fitted);
-  }, [places, width, gapX]);
+  }, [places, routes, width, gapX]);
 
   const bottom = (all: Record<string, Box>) => Math.max(...Object.values(all).map((b) => b.y + b.h));
   function centre(all: Record<string, Box>, zoom: number) {
@@ -140,7 +144,7 @@ export default function Chart({ graph, view, picked, onPick }: Props) {
             <CardText node={node} />
           </button>
         ))}
-        {boxes && <Arrows graph={graph} boxes={boxes} width={width} />}
+        {boxes && <Arrows graph={graph} boxes={boxes} width={width} picked={view === "files" ? picked : null} routes={routes} middles={middles} step={width + gapX} />}
       </div>
       <div className="zoom">
         <button aria-label="Zoom out" onClick={() => zoomBy(1 / 1.2)}>−</button>
@@ -163,15 +167,19 @@ function CardText({ node }: { node: GraphNode }) {
     );
   }
   const steps = "steps" in node ? node.steps ?? [] : [];
+  const listed = "file" in node ? steps.slice(0, MOST_STEPS) : steps;
+  const isLinked = node.type === "table" && node.makers?.length === 1;
   return (
     <>
-      <small>{KINDS[node.type]}</small>
+      <small>{KINDS[isLinked ? "file" : node.type]}</small>
       <b>{node.title}</b>
-      {steps.map((step, i) => (
+      {listed.map((step, i) => (
         <span key={i} className="line">
           <Dots changes={step.changes} />{step.title}: {step.detail}
         </span>
       ))}
+      {steps.length > listed.length && <span className="line">and {steps.length - listed.length} more</span>}
+      {"problem" in node && node.problem && <span className="line drops">Can't be read</span>}
     </>
   );
 }
@@ -182,6 +190,11 @@ function Dots({ changes }: { changes: Change[] }) {
 }
 
 interface Drawn { graph: Graph; boxes: Record<string, Box>; width: number }
+
+function curve(x1: number, y1: number, x2: number, y2: number) {
+  const bend = Math.max(20, (x2 - x1) / 2);
+  return `C${x1 + bend} ${y1} ${x2 - bend} ${y2} ${x2} ${y2}`;
+}
 
 /** A block behind the steps of each named part. */
 function Blocks({ graph, boxes, width }: Drawn) {
@@ -200,18 +213,32 @@ function Blocks({ graph, boxes, width }: Drawn) {
   });
 }
 
+interface DrawnArrows extends Drawn {
+  picked: string | null; // fade the arrows that don't touch this card
+  routes: (Route | undefined)[];
+  middles: number[];
+  step: number; // from one column to the next
+}
+
 /** Arrows that look drawn by hand. */
-function Arrows({ graph, boxes, width }: Drawn) {
+function Arrows({ graph, boxes, width, picked, routes, middles, step }: DrawnArrows) {
   return (
     <svg className="arrows" width="1" height="1" aria-hidden="true">
       {graph.edges.map(([from, to], i) => {
         const a = boxes[from], b = boxes[to];
         if (!a || !b) return null;
         const x1 = a.x + width + 5, y1 = a.y + a.h / 2, x2 = b.x - 6, y2 = b.y + b.h / 2;
-        const bend = Math.max(20, (x2 - x1) / 2);
-        const line = `M${x1} ${y1}C${x1 + bend} ${y1} ${x2 - bend} ${y2} ${x2} ${y2}`;
+        const route = routes[i];
+        let line = `M${x1} ${y1}`;
+        if (route) {
+          // Run along an empty lane, so the arrow doesn't cross the cards in between.
+          const y = middles[route.lane];
+          line += curve(x1, y1, route.first * step, y) + `L${route.last * step + width} ${y}`;
+          line += curve(route.last * step + width, y, x2, y2);
+        } else line += curve(x1, y1, x2, y2);
         const head = `M${x2 - 11} ${y2 - 8}L${x2} ${y2}L${x2 - 11} ${y2 + 8}`;
-        return <path key={`${from} ${to}`} d={`${sketch(line, i + 1)} ${sketch(head, i + 1, 0.6)}`} />;
+        const faded = picked !== null && picked !== from && picked !== to;
+        return <path key={`${from} ${to}`} className={faded ? "faded" : undefined} d={`${sketch(line, i + 1)} ${sketch(head, i + 1, 0.6)}`} />;
       })}
     </svg>
   );

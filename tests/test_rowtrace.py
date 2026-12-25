@@ -51,3 +51,7 @@ def test_joins_without_a_condition_are_cross_joins():
 def test_joins_come_before_filters():
     steps = find_steps("SELECT 1 FROM a JOIN b ON a.x = b.x WHERE b.y = 1")
     assert [s.kind for s in steps] == ["Inner join", "Filter"]
+
+
+def test_a_comment_after_the_last_semicolon_is_fine():
+    assert len(find_steps("SELECT * FROM t WHERE a = 1;\n-- done")) == 1

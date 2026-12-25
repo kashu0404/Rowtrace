@@ -2,17 +2,19 @@ import { useEffect, useMemo, useState } from "react";
 import Chart from "./Chart";
 import Details from "./Details";
 import StepList from "./StepList";
-import { fetchGraph, overview, type TableGraph } from "./graph";
+import { fetchGraph, overview, pageOf, VIEWS, type Graph, type TableGraph, type View } from "./graph";
 
-export type View = "overview" | "steps";
+function graphFor(table: TableGraph, view: View): Graph {
+  if (view === "files") return table.trace;
+  return view === "overview" ? overview(table) : table;
+}
 
 /** How one table gets made: the chart, with the steps on the left and details on the right. */
-export default function TablePage({ file }: { file: string }) {
+export default function TablePage({ file, view }: { file: string; view: View }) {
   const [table, setTable] = useState<TableGraph | null>(null);
   const [error, setError] = useState("");
-  const [view, setView] = useState<View>("overview");
   const [picked, setPicked] = useState<string | null>(null);
-  const shown = useMemo(() => table && (view === "overview" ? overview(table) : table), [table, view]);
+  const shown = useMemo(() => table && graphFor(table, view), [table, view]);
   const name = table?.title ?? file;
 
   useEffect(() => {
@@ -26,12 +28,12 @@ export default function TablePage({ file }: { file: string }) {
   useEffect(() => { document.title = `${name} · Rowtrace`; }, [name]);
 
   function show(next: View) {
-    setView(next);
+    window.location.replace(pageOf(file, next)); // replace, so Back leaves the table instead of the view
     setPicked(null);
   }
   // The list has every step, so picking one there may need the steps view.
   function pickFromList(id: string) {
-    if (!shown?.nodes[id]) setView("steps");
+    if (!shown?.nodes[id]) show("steps");
     setPicked(id);
   }
 
@@ -41,18 +43,19 @@ export default function TablePage({ file }: { file: string }) {
         <h1>{error ? name : `How ${name} gets made`}</h1>
         {table && (
           <nav aria-label="View">
-            <button aria-pressed={view === "overview"} onClick={() => show("overview")}>Overview</button>
-            <button aria-pressed={view === "steps"} onClick={() => show("steps")}>Steps</button>
+            {(Object.keys(VIEWS) as View[]).map((name) => (
+              <button key={name} aria-pressed={view === name} onClick={() => show(name)}>{VIEWS[name]}</button>
+            ))}
           </nav>
         )}
-        <a href="#">All tables</a>
+        <a href="#">Home</a>
       </header>
       {error && <p className="alert" role="alert">{error}</p>}
       {table && shown && (
         <>
-          <StepList table={table} picked={picked} onPick={pickFromList} />
+          <StepList table={table} view={view} picked={picked} onPick={pickFromList} />
           <Chart key={view} graph={shown} view={view} picked={picked} onPick={setPicked} />
-          <Details table={table} node={picked ? shown.nodes[picked] : undefined} />
+          <Details table={table} view={view} node={picked ? shown.nodes[picked] : undefined} />
         </>
       )}
     </div>

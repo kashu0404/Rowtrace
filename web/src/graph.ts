@@ -15,18 +15,28 @@ export interface StepNode extends Base {
 }
 export interface TableNode extends Base {
   type: "table";
+  makers?: string[]; // files that make it: usually one or none, more if the name fits several
 }
 export interface ResultNode extends Base {
   type: "result";
   columns: string[];
   steps?: StepNode[];
 }
+// Only in the view across files: another file that makes one of the tables along the way.
+export interface FileNode extends Base {
+  type: "file";
+  file: string;
+  sql: string;
+  steps: StepNode[];
+  missing: string[];
+  problem: string; // why it can't be read, if it can't
+}
 // Only in the overview: one card for a whole named part.
 export interface PartNode extends Base {
   type: "part";
   steps: StepNode[];
 }
-export type GraphNode = StepNode | TableNode | ResultNode | PartNode;
+export type GraphNode = StepNode | TableNode | ResultNode | PartNode | FileNode;
 
 export interface Graph {
   nodes: Record<string, GraphNode>;
@@ -36,7 +46,14 @@ export interface TableGraph extends Graph {
   title: string;
   sql: string;
   missing: string[]; // SQL the chart can't show yet
+  trace: Graph & { notes: string[] }; // the way back to the first tables, across files
 }
+
+export type View = "overview" | "steps" | "files";
+export const VIEWS: Record<View, string> = { overview: "Overview", steps: "Steps", files: "Across files" };
+
+/** The address of a table's page. It keeps the view too, so Back and Reload work. */
+export const pageOf = (file: string, view: View = "overview") => `#${encodeURIComponent(file)}/${view}`;
 
 export const LABELS: Record<Change, string> = {
   drops: "Can drop rows",
@@ -47,6 +64,7 @@ export const LABELS: Record<Change, string> = {
 export interface Folder {
   folder: string;
   files: string[];
+  examples: string[]; // a few good ones to start with
 }
 
 async function get<T>(address: string): Promise<T> {

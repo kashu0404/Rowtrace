@@ -9,6 +9,8 @@ from sqlglot import exp
 
 from effects import explain
 
+ONE_QUERY = "Rowtrace reads files with one SELECT query, or one CREATE TABLE ... AS SELECT."
+
 
 @dataclass
 class Step:
@@ -37,12 +39,28 @@ def find_parts(sql: str) -> list[tuple[str, exp.Expression]]:
 
 def read_query(sql: str) -> exp.Query:
     """Parse one statement. For CREATE TABLE ... AS SELECT, return the SELECT."""
-    tree = sqlglot.parse_one(sql, read="postgres")
+    tree = parse(sql)
     if isinstance(tree, (exp.Create, exp.Insert)):
         tree = tree.expression
+    if isinstance(tree, exp.Subquery):  # CREATE TABLE x AS (SELECT ...)
+        tree = tree.unnest()
     if not isinstance(tree, exp.Query):
-        raise ValueError("Rowtrace reads files with one SELECT query, or one CREATE TABLE ... AS SELECT.")
+        raise ValueError(ONE_QUERY)
     return tree
+
+
+def parse(sql: str) -> exp.Expression:
+    """The file's only statement."""
+    # A comment after the last ; counts as an empty statement, so leave those out.
+    found = [s for s in sqlglot.parse(sql, read="postgres") if s and not isinstance(s, exp.Semicolon)]
+    if len(found) != 1:
+        raise ValueError(ONE_QUERY)
+    return found[0]
+
+
+def full_name(table: exp.Table) -> str:
+    """The table's name, with its schema if the SQL gives one: "raw.orders" or "orders"."""
+    return f"{table.db}.{table.name}" if table.db else table.name
 
 
 def find_filters(query: exp.Expression) -> list[tuple]:

@@ -1,14 +1,17 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { sketch } from "./sketch";
-import { LABELS, type Change, type GraphNode, type TableGraph } from "./graph";
+import { LABELS, pageOf, type Change, type FileNode, type GraphNode, type TableGraph, type TableNode, type View } from "./graph";
 
 interface Props {
   table: TableGraph;
+  view: View;
   node?: GraphNode;
 }
 
-export default function Details({ table, node }: Props) {
+export default function Details({ table, view, node }: Props) {
   const code = useRef<HTMLPreElement>(null);
+  const sql = node?.type === "file" ? node.sql : table.sql;
+  const summary = view === "files" ? <TraceSummary table={table} /> : <Summary table={table} />;
 
   // Scroll the first highlighted line into view, for long queries.
   useEffect(() => {
@@ -17,10 +20,10 @@ export default function Details({ table, node }: Props) {
 
   return (
     <aside className="details" aria-label="Details">
-      {node ? <About node={node} /> : <Summary table={table} />}
+      {node ? <About node={node} /> : summary}
       <pre ref={code}>
         <div>
-          {table.sql.trimEnd().split("\n").map((text, i) => (
+          {sql.trimEnd().split("\n").map((text, i) => (
             <span key={i} className={node?.lines.includes(i + 1) ? "row picked" : "row"}>
               <i>{i + 1}</i>
               {colourSql(text)}
@@ -42,21 +45,60 @@ function Summary({ table }: { table: TableGraph }) {
     <>
       <h2>{table.title}</h2>
       <p>
-        Made from {count("table", "source table")} in {count("step", "step")}. Pick a card to see what it does and
+        Made from {count("table", "table")} in {count("step", "step")}. Pick a card to see what it does and
         where it is in the SQL.
       </p>
-      {table.missing.length > 0 && (
-        <p className="missing">This chart is incomplete. The query also uses {table.missing.join(", ")}, which Rowtrace can't show yet.</p>
-      )}
+      <Missing missing={table.missing} />
     </>
   );
 }
+
+function TraceSummary({ table }: { table: TableGraph }) {
+  const { nodes, notes } = table.trace;
+  const files = Object.values(nodes).filter((node) => node.type === "file").length;
+  return (
+    <>
+      <h2>{table.title}</h2>
+      <p>
+        {files > 0
+          ? `Built on ${files} other file${files === 1 ? "" : "s"}. Data starts on the left and ends up here. Pick a card to see its SQL.`
+          : "No other file in this folder makes the tables it reads."}
+      </p>
+      {notes.map((note) => <p key={note} className="missing">{note}</p>)}
+    </>
+  );
+}
+
+function Missing({ missing }: { missing: string[] }) {
+  if (!missing.length) return null;
+  return <p className="missing">This chart is incomplete. The query also uses {missing.join(", ")}, which Rowtrace can't show yet.</p>;
+}
+
+function AboutTable({ node }: { node: TableNode }) {
+  const makers = node.makers ?? [];
+  if (makers.length === 1) return <><p>Made in {makers[0]}.</p><OpenFile file={makers[0]} name={node.title} /></>;
+  if (makers.length > 1) return <p>{makers.join(" and ")} could each make this table, so Rowtrace hasn't picked one.</p>;
+  return <p>A source table. No file in this folder makes it.</p>;
+}
+
+function AboutFile({ node }: { node: FileNode }) {
+  return (
+    <>
+      <p>Made in {node.file}.</p>
+      {node.problem ? <p className="missing">{node.problem}</p> : <OpenFile file={node.file} name={node.title} />}
+      <Missing missing={node.missing} />
+    </>
+  );
+}
+
+const OpenFile = ({ file, name }: { file: string; name: string }) => <p><a href={pageOf(file)}>See how {name} gets made</a></p>;
 
 function About({ node }: { node: GraphNode }) {
   return (
     <>
       <h2>{node.title}</h2>
-      {node.type === "table" && <p>A source table. This query reads it but doesn't make it.</p>}
+      {node.type === "table" && <AboutTable node={node} />}
+      {node.type === "file" && <AboutFile node={node} />}
       {node.type === "result" && <p>The finished table. Columns: {node.columns.join(", ")}</p>}
       {node.type === "step" && (
         <>

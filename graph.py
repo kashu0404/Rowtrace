@@ -3,7 +3,7 @@
 from sqlglot import exp
 
 from effects import explain
-from rowtrace import find_parts, find_steps, line_of, read_query
+from rowtrace import find_parts, find_steps, full_name, line_of, read_query
 
 
 def build_graph(sql: str, title: str) -> dict:
@@ -15,15 +15,15 @@ def build_graph(sql: str, title: str) -> dict:
 
     def card_for(table: exp.Expression) -> str:
         """The card that a table's rows come from: an earlier part, or a source table."""
-        name = table.alias_or_name if isinstance(table, exp.Subquery) else table.name
+        name = full_name(table) if isinstance(table, exp.Table) else table.alias_or_name
         if name.lower() in last_card and not table.args.get("db"):
             return last_card[name.lower()]
         card = nodes.setdefault(
-            f"table:{name}", {"type": "table", "title": name, "part": None, "lines": []}
+            f"table:{name.lower()}", {"type": "table", "title": name, "part": None, "lines": []}
         )
         if (line := line_of(table)) and line not in card["lines"]:
             card["lines"].append(line)
-        return f"table:{name}"
+        return f"table:{name.lower()}"
 
     for name, query in find_parts(sql):
         source = query.args.get("from_")
