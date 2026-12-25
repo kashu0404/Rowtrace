@@ -46,3 +46,8 @@ def test_using_keeps_its_columns():
 def test_joins_without_a_condition_are_cross_joins():
     for sql in ("SELECT 1 FROM a CROSS JOIN b", "SELECT 1 FROM a, b"):
         assert find_steps(sql) == [Step(1, "Final", "Cross join", "b", 1)]
+
+
+def test_joins_come_before_filters():
+    steps = find_steps("SELECT 1 FROM a JOIN b ON a.x = b.x WHERE b.y = 1")
+    assert [s.kind for s in steps] == ["Inner join", "Filter"]

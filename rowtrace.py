@@ -7,6 +7,8 @@ from pathlib import Path
 import sqlglot
 from sqlglot import exp
 
+from effects import explain
+
 
 @dataclass
 class Step:
@@ -18,19 +20,29 @@ class Step:
 
 
 def find_steps(sql: str) -> list[Step]:
-    """Return the steps in the order the query is written."""
-    tree = sqlglot.parse_one(sql, read="postgres")
-
-    # Named parts (WITH paid AS ...) come first, then the final query.
-    parts = [(cte.alias, cte.this) for cte in tree.ctes]
-    parts.append(("Final", tree))
-
+    """Return the steps in the order they happen: SQL joins first, then filters, then groups."""
     steps = []
-    for name, query in parts:
-        found = find_filters(query) + find_joins(query) + find_groups(query)
+    for name, query in find_parts(sql):
+        found = find_joins(query) + find_filters(query) + find_groups(query)
         for kind, detail, line in found:
             steps.append(Step(len(steps) + 1, name, kind, detail, line))
     return steps
+
+
+def find_parts(sql: str) -> list[tuple[str, exp.Expression]]:
+    """Named parts (WITH paid AS ...) come first, then the final query."""
+    tree = read_query(sql)
+    return [(cte.alias, cte.this) for cte in tree.ctes] + [("Final", tree)]
+
+
+def read_query(sql: str) -> exp.Query:
+    """Parse one statement. For CREATE TABLE ... AS SELECT, return the SELECT."""
+    tree = sqlglot.parse_one(sql, read="postgres")
+    if isinstance(tree, (exp.Create, exp.Insert)):
+        tree = tree.expression
+    if not isinstance(tree, exp.Query):
+        raise ValueError("Rowtrace reads files with one SELECT query, or one CREATE TABLE ... AS SELECT.")
+    return tree
 
 
 def find_filters(query: exp.Expression) -> list[tuple]:
@@ -95,3 +107,4 @@ def line_of(node: exp.Expression) -> int | None:
 if __name__ == "__main__":
     for step in find_steps(Path(sys.argv[1]).read_text()):
         print(f"{step.order}  {step.part:<8} {step.kind:<12} {step.detail}  (line {step.line})")
+        print(f"   {explain(step.kind, step.detail).text}")
