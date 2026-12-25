@@ -27,3 +27,8 @@ def test_group_merges_rows():
 )
 def test_join_changes(kind, changes):
     assert explain(kind, "b ON a.x = b.x").changes == changes
+
+
+def test_a_limit_without_an_order_is_pointed_out():
+    assert "could be any" in explain("Limit", "10 rows").text
+    assert explain("Limit", "10 rows, sorted by x").text == "Keeps at most 10 rows, sorted by x."

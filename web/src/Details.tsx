@@ -1,16 +1,20 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { sketch } from "./sketch";
-import { LABELS, pageOf, type Change, type FileNode, type GraphNode, type TableGraph, type TableNode, type View } from "./graph";
+import { describeRows, LABELS, pageOf, type Change, type FileNode, type Graph, type GraphNode, type Rows, type TableGraph, type TableNode, type View } from "./graph";
 
 interface Props {
   table: TableGraph;
+  graph: Graph;
   view: View;
-  node?: GraphNode;
+  picked: string | null;
+  rows: Rows;
+  notes: string[]; // about the row counts
 }
 
-export default function Details({ table, view, node }: Props) {
+export default function Details({ table, graph, view, picked, rows, notes }: Props) {
+  const node = picked ? graph.nodes[picked] : undefined;
   const code = useRef<HTMLPreElement>(null);
-  const sql = node?.type === "file" ? node.sql : table.sql;
+  const { sql, first_line } = node?.type === "file" ? node : table;
   const summary = view === "files" ? <TraceSummary table={table} /> : <Summary table={table} />;
 
   // Scroll the first highlighted line into view, for long queries.
@@ -20,12 +24,13 @@ export default function Details({ table, view, node }: Props) {
 
   return (
     <aside className="details" aria-label="Details">
-      {node ? <About node={node} /> : summary}
+      {node ? <About node={node} rows={describeRows(graph, picked!, rows)} /> : summary}
+      {!node && notes.map((note) => <p key={note} className="note">{note}</p>)}
       <pre ref={code}>
         <div>
           {sql.trimEnd().split("\n").map((text, i) => (
             <span key={i} className={node?.lines.includes(i + 1) ? "row picked" : "row"}>
-              <i>{i + 1}</i>
+              <i>{first_line + i}</i>
               {colourSql(text)}
               {"\n"}
             </span>
@@ -61,8 +66,8 @@ function TraceSummary({ table }: { table: TableGraph }) {
       <h2>{table.title}</h2>
       <p>
         {files > 0
-          ? `Built on ${files} other file${files === 1 ? "" : "s"}. Data starts on the left and ends up here. Pick a card to see its SQL.`
-          : "No other file in this folder makes the tables it reads."}
+          ? `Built on ${files} other table${files === 1 ? "" : "s"} from your files. Data starts on the left and ends up here. Pick a card to see its SQL.`
+          : "Nothing in this folder makes the tables it reads."}
       </p>
       {notes.map((note) => <p key={note} className="missing">{note}</p>)}
     </>
@@ -76,7 +81,7 @@ function Missing({ missing }: { missing: string[] }) {
 
 function AboutTable({ node }: { node: TableNode }) {
   const makers = node.makers ?? [];
-  if (makers.length === 1) return <><p>Made in {makers[0]}.</p><OpenFile file={makers[0]} name={node.title} /></>;
+  if (makers.length === 1) return <><p>Made in {makers[0]}.</p><OpenTable id={makers[0]} name={node.title} /></>;
   if (makers.length > 1) return <p>{makers.join(" and ")} could each make this table, so Rowtrace hasn't picked one.</p>;
   return <p>A source table. No file in this folder makes it.</p>;
 }
@@ -84,20 +89,22 @@ function AboutTable({ node }: { node: TableNode }) {
 function AboutFile({ node }: { node: FileNode }) {
   return (
     <>
-      <p>Made in {node.file}.</p>
-      {node.problem ? <p className="missing">{node.problem}</p> : <OpenFile file={node.file} name={node.title} />}
+      <p>Made in {node.table}.</p>
+      {node.problem ? <p className="missing">{node.problem}</p> : <OpenTable id={node.table} name={node.title} />}
       <Missing missing={node.missing} />
     </>
   );
 }
 
-const OpenFile = ({ file, name }: { file: string; name: string }) => <p><a href={pageOf(file)}>See how {name} gets made</a></p>;
+const OpenTable = ({ id, name }: { id: string; name: string }) => <p><a href={pageOf(id)}>See how {name} gets made</a></p>;
 
-function About({ node }: { node: GraphNode }) {
+function About({ node, rows }: { node: GraphNode; rows: string }) {
   return (
     <>
       <h2>{node.title}</h2>
+      {rows && <p className="flow">{rows}</p>}
       {node.type === "table" && <AboutTable node={node} />}
+      {node.type === "made" && <p>Rows that this query makes itself, without reading a table.</p>}
       {node.type === "file" && <AboutFile node={node} />}
       {node.type === "result" && <p>The finished table. Columns: {node.columns.join(", ")}</p>}
       {node.type === "step" && (

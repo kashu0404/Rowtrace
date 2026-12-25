@@ -2,7 +2,6 @@ import { useEffect, useState, type FormEvent } from "react";
 import { fetchFolder, pageOf, type Folder } from "./graph";
 import { sketch } from "./sketch";
 
-const nameOf = (file: string) => file.split("/").at(-1)!.replace(/\.sql$/i, "");
 const UNDERLINE = sketch("M4 10C90 4 210 14 316 7", 7, 1.6);
 
 /** The front page: what Rowtrace is, a search box and a few tables to start with. */
@@ -17,17 +16,18 @@ export default function Home() {
     fetchFolder().then(setFolder, (problem: Error) => setError(problem.message));
   }, []);
 
-  const files = folder?.files ?? [];
+  const tables = folder?.tables ?? [];
+  const examples = (folder?.examples ?? []).map((id) => tables.find((table) => table.id === id)!);
   const words = search.trim().toLowerCase();
-  const matches = files.filter((file) => file.toLowerCase().includes(words));
+  const matches = tables.filter(({ name, file }) => `${name} ${file}`.toLowerCase().includes(words));
 
   // Matches appear while typing, so the button opens the table once it's clear which one is meant.
   function onSubmit(event: FormEvent) {
     event.preventDefault();
-    const exact = matches.filter((file) => nameOf(file).toLowerCase() === words);
+    const exact = matches.filter(({ name }) => name.toLowerCase() === words);
     if (!words) setShowAll(true);
-    else if (matches.length === 1) window.location.hash = pageOf(matches[0]);
-    else if (exact.length === 1) window.location.hash = pageOf(exact[0]);
+    else if (matches.length === 1) window.location.hash = pageOf(matches[0].id);
+    else if (exact.length === 1) window.location.hash = pageOf(exact[0].id);
   }
 
   return (
@@ -36,10 +36,10 @@ export default function Home() {
       <svg viewBox="0 0 320 18" aria-hidden="true"><path d={UNDERLINE} /></svg>
       <p>See how any table gets made. Point Rowtrace at your SQL files, pick a table, and follow its rows step by step.</p>
       {error && <p className="alert" role="alert">{error}</p>}
-      {folder && !files.length && (
+      {folder && !tables.length && (
         <p className="alert">There are no .sql files in {folder.folder}. Stop Rowtrace and start it with another folder.</p>
       )}
-      {folder && files.length > 0 && (
+      {folder && tables.length > 0 && (
         <>
           <form role="search" onSubmit={onSubmit}>
             <input type="search" aria-label="Find a table" placeholder="Find a table" value={search} onChange={(e) => setSearch(e.target.value)} />
@@ -50,9 +50,9 @@ export default function Home() {
               <>
                 {matches.length > 0 ? (
                   <ul>
-                    {matches.map((file) => (
-                      <li key={file}>
-                        <a href={pageOf(file)}><b>{nameOf(file)}</b><span>{file}</span></a>
+                    {matches.map(({ id, name, file }) => (
+                      <li key={id}>
+                        <a href={pageOf(id)}><b>{name}</b><span>{file}</span></a>
                       </li>
                     ))}
                   </ul>
@@ -65,10 +65,10 @@ export default function Home() {
               <>
                 <h2>Try one of these</h2>
                 <nav aria-label="Examples">
-                  {folder.examples.map((file) => <a key={file} href={pageOf(file)} title={file}>{nameOf(file)}</a>)}
+                  {examples.map(({ id, name, file }) => <a key={id} href={pageOf(id)} title={file}>{name}</a>)}
                 </nav>
-                {files.length > folder.examples.length && (
-                  <button className="link" onClick={() => setShowAll(true)}>See all {files.length} tables in {folder.folder}</button>
+                {tables.length > examples.length && (
+                  <button className="link" onClick={() => setShowAll(true)}>See all {tables.length} tables in {folder.folder}</button>
                 )}
               </>
             )}

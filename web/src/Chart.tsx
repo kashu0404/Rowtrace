@@ -1,10 +1,11 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
-import { LABELS, stepsByPart, type Change, type Graph, type GraphNode, type View } from "./graph";
+import { LABELS, rowsOf, sayRows, stepsByPart, type Change, type Graph, type GraphNode, type Rows, type View } from "./graph";
 import { layout, type Route } from "./layout";
 import { sketch } from "./sketch";
 
 interface Props {
   graph: Graph;
+  rows: Rows;
   view: View;
   picked: string | null;
   onPick: (id: string | null) => void;
@@ -17,9 +18,9 @@ const GAP_Y = 76;
 const DOTS = 24; // space between the dots on the page
 const MOST_STEPS = 3; // how many steps a file's card lists
 const LANE = 24; // height of a lane that only has an arrow in it
-const KINDS = { table: "Source table", part: "Made in this query", file: "Made in another file", result: "Finished table", step: "" };
+const KINDS = { table: "Source table", part: "Made in this query", file: "Made in your files", made: "Made in this query", result: "Finished table", step: "" };
 
-export default function Chart({ graph, view, picked, onPick }: Props) {
+export default function Chart({ graph, rows, view, picked, onPick }: Props) {
   const { width, gapX } = SIZES[view];
   const canvas = useRef<HTMLElement>(null);
   const cards = useRef<Record<string, HTMLButtonElement | null>>({});
@@ -59,7 +60,7 @@ export default function Chart({ graph, view, picked, onPick }: Props) {
     const w = canvas.current!.clientWidth;
     const right = Math.max(...Object.values(all).map((b) => b.x)) + width;
     const room = [(w - 56) / right, (canvas.current!.clientHeight - 150) / bottom(all)];
-    const zoom = Math.max(0.2, Math.min(1.15, ...room));
+    const zoom = Math.max(0.2, Math.min(1, ...room));
     return { x: (w - right * zoom) / 2, y: centre(all, zoom), zoom };
   }
   function zoomBy(factor: number, at?: { x: number; y: number }) {
@@ -142,6 +143,7 @@ export default function Chart({ graph, view, picked, onPick }: Props) {
             onClick={() => onPick(id)}
           >
             <CardText node={node} />
+            <RowsOut count={rowsOf(graph, id, rows)} />
           </button>
         ))}
         {boxes && <Arrows graph={graph} boxes={boxes} width={width} picked={view === "files" ? picked : null} routes={routes} middles={middles} step={width + gapX} />}
@@ -182,6 +184,12 @@ function CardText({ node }: { node: GraphNode }) {
       {"problem" in node && node.problem && <span className="line drops">Can't be read</span>}
     </>
   );
+}
+
+/** A tag on the bottom edge of a card, with the rows that come out of it. */
+function RowsOut({ count }: { count?: number }) {
+  if (count === undefined) return null;
+  return <span className={count === 0 ? "rows none" : "rows"}>{sayRows(count)}</span>;
 }
 
 /** One dot for each thing a step can do to the rows. */

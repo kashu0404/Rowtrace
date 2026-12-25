@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { overview, type Graph, type StepNode, type TableNode } from "./graph";
+import { describeRows, overview, rowsOf, type Graph, type StepNode, type TableNode } from "./graph";
 import { layout } from "./layout";
 
 const step = (part: string): StepNode => ({ type: "step", title: "Filter", detail: "", text: "", changes: ["drops"], part, lines: [1] });
@@ -37,4 +37,14 @@ test("an arrow that skips a column goes around the cards there", () => {
   });
   expect(places.revenue).toEqual({ column: 1, lane: 0 });
   expect(routes).toEqual([undefined, undefined, { lane: 1, first: 1, last: 1 }]);
+});
+
+test("rows in and out of a step", () => {
+  const joined = { ...graph, nodes: { ...graph.nodes, s3: { ...step("Final"), title: "Inner join" }, customers: { ...table, title: "customers" } } };
+  const rows = { raw: 1000, s1: 825, s2: 1, customers: 102, s3: 0 };
+  expect(describeRows(joined, "s1", rows)).toBe("1,000 rows in, 825 rows out.");
+  expect(describeRows(joined, "s3", rows)).toBe("1 row and 102 rows from customers in, 0 rows out.");
+  expect(describeRows(joined, "raw", rows)).toBe("1,000 rows.");
+  expect(describeRows(joined, "s1", {})).toBe("");
+  expect(rowsOf(overview(joined), "part:paid", rows)).toBe(1);
 });

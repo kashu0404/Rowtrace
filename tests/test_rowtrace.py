@@ -1,6 +1,7 @@
 from pathlib import Path
 
-from rowtrace import Step, find_steps
+from graph import find_steps
+from rowtrace import Step, split_statements
 
 REVENUE = Path(__file__).parent.parent / "examples" / "revenue.sql"
 
@@ -53,5 +54,50 @@ def test_joins_come_before_filters():
     assert [s.kind for s in steps] == ["Inner join", "Filter"]
 
 
-def test_a_comment_after_the_last_semicolon_is_fine():
-    assert len(find_steps("SELECT * FROM t WHERE a = 1;\n-- done")) == 1
+def test_a_file_is_split_into_statements():
+    sql = "-- a; b\nSELECT ';' AS x;\n\nSELECT 2;\n-- done"
+    assert split_statements(sql) == [(1, "-- a; b\nSELECT ';' AS x"), (4, "SELECT 2")]
+
+
+def steps(sql):
+    return [(s.part, s.kind, s.detail, s.line) for s in find_steps(sql)]
+
+
+def test_steps_after_grouping():
+    sql = """SELECT DISTINCT region, SUM(x)
+FROM t
+GROUP BY 1
+HAVING SUM(x) > 5
+ORDER BY region
+OFFSET 2
+LIMIT 10"""
+    assert steps(sql) == [
+        ("Final", "Group", "region", None),
+        ("Final", "Group filter", "SUM(x) > 5", 4),
+        ("Final", "Distinct", "whole rows", 1),
+        ("Final", "Skip", "2 rows", 6),
+        ("Final", "Limit", "10 rows, sorted by region", 7),
+    ]
+
+
+def test_a_total_with_no_group_merges_everything():
+    assert steps("SELECT SUM(x), COUNT(*) FROM t") == [("Final", "Total", "SUM(x), COUNT(*)", 1)]
+
+
+def test_a_window_function_is_not_a_total():
+    assert steps("SELECT SUM(x) OVER (PARTITION BY y), ROW_NUMBER() OVER () FROM t") == []
+    assert steps("SELECT SUM(SUM(x)) OVER () FROM t") == [("Final", "Total", "SUM(x)", 1)]
+
+
+def test_union_has_a_part_for_each_query():
+    sql = "SELECT a FROM t WHERE a = 1\nUNION ALL\nSELECT a FROM u\nUNION ALL\nSELECT a FROM v WHERE a = 3"
+    assert steps(sql) == [
+        ("Query 1", "Filter", "a = 1", 1),
+        ("Query 3", "Filter", "a = 3", 5),
+        ("Final", "Union all", "3 queries", 2),
+    ]
+
+
+def test_limit_belongs_to_its_own_query():
+    sql = "SELECT * FROM (\n  SELECT * FROM t LIMIT 5\n) x\nLIMIT 2"
+    assert steps(sql) == [("x", "Limit", "5 rows", 2), ("Final", "Limit", "2 rows", 4)]
